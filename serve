@@ -70,7 +70,7 @@ auto_ctx() {
 [ -f "$PREFIX/models/no-mtp" ] && SPEC=0
 if [ -z "$RAM_PCT" ]; then
   CHOICE=$(cat "$PREFIX/models/model-choice" 2>/dev/null || true)
-  [ -n "$CHOICE" ] || { [ "$(stat -c %s "$MODEL")" -gt 4000000000 ] && CHOICE=27b || CHOICE=9b; }
+  [ -n "$CHOICE" ] || { [ "$(du -sb "$MODEL" | cut -f1)" -gt 4000000000 ] && CHOICE=27b || CHOICE=9b; }
   [ "$CHOICE" = 27b ] && RAM_PCT=90 || RAM_PCT=80
 fi
 case $RAM_PCT in ''|*[!0-9]*) echo "--ram takes a percentage (got: $RAM_PCT)" >&2; exit 2 ;; esac

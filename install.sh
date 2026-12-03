@@ -347,8 +347,11 @@ get() {   # repo file dest
 # is a 27B when its file is over 4 GB.
 if [ -f "$M/model.gguf" ]; then
   prev=$(cat "$M/model-choice" 2>/dev/null || true)
-  [ -n "$prev" ] || { [ "$(stat -c %s "$M/model.gguf")" -gt 4000000000 ] && prev=27b || prev=9b; }
-  if [ "$prev" != "$MODEL_SIZE" ]; then
+  if [ -z "$prev" ]; then   # no record: only a file over 4 GB is known to be a 27B; anything else is left alone
+    size=$(du -sb "$M/model.gguf" 2>/dev/null | cut -f1)
+    [ "${size:-0}" -gt 4000000000 ] && prev=27b
+  fi
+  if [ -n "$prev" ] && [ "$prev" != "$MODEL_SIZE" ]; then
     say "Replacing the installed $prev model with $MODEL_SIZE"
     rm -f "$M/model.gguf" "$M/no-mtp" "$M/model-choice" "$M"/*.part
   fi
