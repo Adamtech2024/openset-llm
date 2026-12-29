@@ -25,7 +25,9 @@
 #include <immintrin.h>
 #include <pthread.h>
 #include <time.h>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#endif
 
 #define PTQ1F_CHUNK 320          // trits per 64-byte chunk
 #define PTQ1F_COLS  8            // tokens per decode pass

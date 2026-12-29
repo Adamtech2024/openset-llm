@@ -1,3 +1,4 @@
+#include "ptq1-compat.h"
 // ptq1-vbmi: GGML_PTQ1_FAST=5 -- the 16-row panels of ptq1-panel, but the trits are stored as bit-aligned
 // fields so one decode step is a vpmultishiftqb (shared by 3 steps) + one vpermb, instead of the 6-uop base-3
 // digit extraction of ptq1f_decode (2 compares, 2 masked byte ops, x*3 as 2 adds).
@@ -145,7 +146,7 @@ static void ptq1v_repack_panels(ptq1p_entry * e, int64_t p0, int64_t p1) {
 //   [0] 5j   [1] j < 4 ? 40 + 5j : 60   [2] j < 4 ? 60 : 40 + 5(j - 4)
 //   [3 + n] trit n of (i & 31) if < 27 else 0   [6 + n] trit n of (i & 15) if < 9 else 0
 //   [8] i < 8 ? 8j + 4 : 64 + 8j   [9] 64 + 8j + 4   [10] 64 + 8j      (tests/test_kernel_tables.py recomputes them)
-static const uint8_t ptq1v_tab[11][64] __attribute__((aligned(64))) = {
+alignas(64) static const uint8_t ptq1v_tab[11][64] = {
     {   0,   5,  10,  15,  20,  25,  30,  35,   0,   5,  10,  15,  20,  25,  30,  35,
         0,   5,  10,  15,  20,  25,  30,  35,   0,   5,  10,  15,  20,  25,  30,  35,
         0,   5,  10,  15,  20,  25,  30,  35,   0,   5,  10,  15,  20,  25,  30,  35,
@@ -194,7 +195,7 @@ static const uint8_t ptq1v_tab[11][64] __attribute__((aligned(64))) = {
 
 // NT tokens x one panel; same accumulation and flush as ptq1p_panel. Fully unrolled over the steps of a
 // superblock so every flush point is a compile-time constant.
-static inline __attribute__((always_inline)) void ptq1v_panel_fl(
+PTQ_INLINE void ptq1v_panel_fl(
         const ptq1p_entry * e, const uint8_t * panel, const uint8_t * acts, size_t cb, const int NT, const int NCH, const int PF, const int FL,
         float * dst, int64_t ld, int64_t row0, int64_t t0) {
     const int64_t kpad = e->kpad;
@@ -284,7 +285,7 @@ static inline __attribute__((always_inline)) void ptq1v_panel_fl(
     for (int t = 0; t < NT; ++t) _mm512_mask_storeu_ps(dst + (t0 + t) * ld + row0, m, accf[t]);
 }
 
-static inline __attribute__((always_inline)) void ptq1v_panel(
+PTQ_INLINE void ptq1v_panel(
         const ptq1p_entry * e, const uint8_t * panel, const uint8_t * acts, size_t cb, const int NT, const int NCH, const int PF,
         float * dst, int64_t ld, int64_t row0, int64_t t0) {
     ptq1v_panel_fl(e, panel, acts, cb, NT, NCH, PF, 1, dst, ld, row0, t0);
@@ -303,7 +304,7 @@ static void ptq1v_panel1(const ptq1p_entry * e, const uint8_t * panel, const uin
 // NP consecutive panels (panel, panel + stride, ...) x one token, interleaved step by step. Same per-panel accumulation
 // and flush order as ptq1v_panel (NT = 1), so every panel's 16 outputs are bit-identical to ptq1v_panel1 (k5.c checks).
 #define PTQ1V_MAXNP 4
-static inline __attribute__((always_inline)) void ptq1v_panel_np(
+PTQ_INLINE void ptq1v_panel_np(
         const ptq1p_entry * e, const uint8_t * panel, const uint8_t * acts, const int NP, const int NCH, const int PF,
         float * dst, int64_t row0) {
     const int64_t kpad = e->kpad;
@@ -506,7 +507,7 @@ static void ptq1v_gemm_m_fl4(const ptq1p_entry * e, const uint8_t * acts, size_t
 // (v - trunc(v) is exact in float for |v| < 2^23). amax is a max of |x| as there, d = amax / 127, id = 1 / d.
 // BS = 32 is that quantizer; BS = 128 (GGML_PTQ1_K4=2) scales per 128 k, one entry per 128-k group (NOT Q8_0 numerics):
 // the layout is int8 q[kpad] | f32 dy[ceil(kpad/128)] | i32 -sum[ceil(kpad/128)] and still fits ptq1v_col_bytes.
-static inline __attribute__((always_inline)) void ptq1k4_quantize_col_bs(const float * x, int64_t k, int64_t kpad, uint8_t * out, const int BS) {
+PTQ_INLINE void ptq1k4_quantize_col_bs(const float * x, int64_t k, int64_t kpad, uint8_t * out, const int BS) {
     int8_t * q = (int8_t *) out;
     const int64_t ng = (kpad + BS - 1) / BS;
     float * dy = (float *) (out + kpad);
@@ -569,7 +570,7 @@ static void ptq1k4_quantize_part128(const float * x, int64_t k, int64_t kpad, ui
 static void ptq1k4_quantize_col128(const float * x, int64_t k, int64_t kpad, uint8_t * out) { ptq1k4_quantize_col_bs(x, k, kpad, out, 128); }
 
 // one superblock (V: 152 steps, W: 72) -> out[]; returns the step count
-static inline __attribute__((always_inline)) int ptq1v_decode_sb(const uint8_t * P, int w, __m512i * out) {
+PTQ_INLINE int ptq1v_decode_sb(const uint8_t * P, int w, __m512i * out) {
     const __m512i ctrlA = _mm512_load_si512(ptq1v_tab[0]), ctrlC = _mm512_load_si512(ptq1v_tab[1]), ctrlD = _mm512_load_si512(ptq1v_tab[2]);
     const __m512i l30 = _mm512_load_si512(ptq1v_tab[3]), l31 = _mm512_load_si512(ptq1v_tab[4]), l32 = _mm512_load_si512(ptq1v_tab[5]);
     const __m512i l20 = _mm512_load_si512(ptq1v_tab[6]), l21 = _mm512_load_si512(ptq1v_tab[7]);
@@ -615,7 +616,7 @@ static inline __attribute__((always_inline)) int ptq1v_decode_sb(const uint8_t *
 // start at 0, else from dst). Each activation broadcast feeds NP vpdpbusd, which is what keeps the two load ports
 // under the vector ports: with NP = 1 every vpdpbusd carries its own load (plus the flush's) and the loop runs at
 // ~1.9 loads/cycle, load-bound at ~50 % of the dpbusd peak (k4.c, 2026-10-27).
-static inline __attribute__((always_inline)) void ptq1k4_tile(
+PTQ_INLINE void ptq1k4_tile(
         const __m512i * codes, int cstride, int nblk, const ggml_half * const * sc, int64_t b0,
         const int8_t * const * q, const float * const * dy, const int32_t * const * as,
         float * const * dst, int64_t ld, const __mmask16 * msk, int first, const int NP, const int NT, const int FL) {
@@ -652,10 +653,10 @@ static inline __attribute__((always_inline)) void ptq1k4_tile(
 }
 
 // panels [p0, p1) x all m tokens. NP, NT, KC, MB, PF are compile-time (always_inline from the wrappers below).
-static inline __attribute__((always_inline)) void ptq1k4_gemm_i(
+PTQ_INLINE void ptq1k4_gemm_i(
         const ptq1p_entry * e, const uint8_t * acts, size_t cb, int64_t m, int64_t p0, int64_t p1, float * dst, int64_t ld,
         const int NP, const int NT, const int KC, const int64_t MB, const int PF, const int FL) {
-    __m512i codes[PTQ1K4_MAXNP * (KC + 4) * PTQ1V_STEPS] __attribute__((aligned(64)));
+    alignas(64) __m512i codes[PTQ1K4_MAXNP * (KC + 4) * PTQ1V_STEPS];
     const int cstride = (KC + 4) * PTQ1V_STEPS;
     const int64_t ng = FL == 1 ? e->kpad / 32 : (e->kpad + 127) / 128;   // scale entries per column
     const int64_t kpad = e->kpad, nsbt = e->nsb + e->n36;

@@ -1,3 +1,4 @@
+#include "ptq1-compat.h"
 // ptq1-avx2: the PTQ1_0 ternary matmul for CPUs WITHOUT AVX-512. AVX2 + FMA + F16C only, plus AVX-VNNI (VEX vpdpbusd,
 // Intel Core 12th gen and newer, Zen 5) when the build has it.
 // A build without the AVX-512 kernels of ptq1-fast.inc runs this by default (GGML_PTQ1_AVX2=0 or GGML_PTQ1_FAST=0 = the
@@ -141,7 +142,7 @@ static void ptq1a_repack_panels(ptq1p_entry * e, int64_t p0, int64_t p1) {
 
 // vpshufb tables, per 128-bit lane: digit v (0..8) -> v % 3 and v / 3. Constants, not a load-time constructor (a
 // --portable build loads every CPU variant of this library before it knows which one the CPU can run).
-static const uint8_t ptq1a_tab[2][32] __attribute__((aligned(32))) = {
+alignas(32) static const uint8_t ptq1a_tab[2][32] = {
     {   0,   1,   2,   0,   1,   2,   0,   1,   2,   0,   0,   0,   0,   0,   0,   0,
         0,   1,   2,   0,   1,   2,   0,   1,   2,   0,   0,   0,   0,   0,   0,   0 },
     {   0,   0,   0,   1,   1,   1,   2,   2,   2,   0,   0,   0,   0,   0,   0,   0,
@@ -218,7 +219,7 @@ static void ptq1a_quantize_part(const float * x, int64_t k, int64_t kpad, uint8_
 
 // M = 1: NP panels (panel, panel + stride, ...) x one token, chunk by chunk, each panel 2 int chains (A and B).
 // Per panel per 32-k block: 4 stages x (7 decode + 2 dot) + 3 flush uops, int sums exact, flush in block order.
-static inline __attribute__((always_inline)) void ptq1a_panel_np(
+PTQ_INLINE void ptq1a_panel_np(
         const ptq1p_entry * e, const uint8_t * panel, const uint8_t * acts, const int NP, const int PF, float * dst, int64_t row0) {
     const int64_t kpad = e->kpad;
     const int8_t * q = (const int8_t *) acts; const float * dy = (const float *) (acts + kpad); const int32_t * as = (const int32_t *) (dy + kpad / 32);
@@ -280,7 +281,7 @@ static void ptq1a_panels(const ptq1p_entry * e, const uint8_t * acts, float * ds
 // and every token adds its two dots to ONE integer accumulator (int16 form: a 32-k block is 8 pair sums of at most 508
 // per lane, no saturation), so a 4-token pass costs about twice a 1-token pass (through ptq1a_gemm it costs 4 times). Same exact int32
 // block sums and the same per-block flush as the kernels above and below: bit-identical to both.
-static inline __attribute__((always_inline)) void ptq1a_panel_nt(
+PTQ_INLINE void ptq1a_panel_nt(
         const ptq1p_entry * e, const uint8_t * panel, const uint8_t * acts, size_t cb, const int NT, const int PF, float * dst, int64_t ld, int64_t row0) {
     const int64_t kpad = e->kpad;
     const int8_t * q[PTQ1A_NT]; const float * dy[PTQ1A_NT]; const int32_t * as[PTQ1A_NT];
@@ -348,7 +349,7 @@ static void ptq1a_panels_m(const ptq1p_entry * e, const uint8_t * acts, size_t c
 }
 
 // one chunk (40 k) -> 10 code vectors: out[2s] = A (k = 40c + 8s..), out[2s + 1] = B
-static inline __attribute__((always_inline)) void ptq1a_decode_chunk(const uint8_t * ch, __m256i * out) {
+PTQ_INLINE void ptq1a_decode_chunk(const uint8_t * ch, __m256i * out) {
     const __m256i nine = _mm256_set1_epi16(9), t0 = _mm256_load_si256((const __m256i *) ptq1a_tab[0]), t1 = _mm256_load_si256((const __m256i *) ptq1a_tab[1]);
     __m256i w0 = _mm256_loadu_si256((const __m256i *) ch), w1 = _mm256_loadu_si256((const __m256i *) (ch + 32));
     PTQ1A_STAGE_DECL
@@ -359,7 +360,7 @@ static inline __attribute__((always_inline)) void ptq1a_decode_chunk(const uint8
 // 2 panels x NT tokens x nblk blocks of decoded codes (codes[0..] panel 0, codes[cstride..] panel 1; 8 vectors per
 // block). q[t] points at the tokens' activations pre-offset to the chunk's first k; the float accumulator of (panel,
 // token) lives in dst[p] + t * ld (zeroed by first). msk[p]: row mask of a partial last panel (NULL = all 8 rows).
-static inline __attribute__((always_inline)) void ptq1a_tile(
+PTQ_INLINE void ptq1a_tile(
         const __m256i * codes, int cstride, int nblk, const ggml_half * const * sc, int64_t b0, const int np,
         const int8_t * const * q, const float * const * dy, const int32_t * const * as,
         float * const * dst, int64_t ld, const __m256i * const * msk, int first, const int NT) {
@@ -402,7 +403,7 @@ static inline __attribute__((always_inline)) void ptq1a_tile(
 // pair's chunk into L1 once, prefetch the next pair's chunk, then token tiles of NT against it.
 static void ptq1a_gemm(const ptq1p_entry * e, const uint8_t * acts, size_t cb, int64_t m, int64_t p0, int64_t p1, float * dst, int64_t ld) {
     const int KC = PTQ1A_KC, cstride = KC * PTQ1A_SB * 10;
-    __m256i codes[2 * PTQ1A_KC * PTQ1A_SB * 10] __attribute__((aligned(64)));
+    alignas(64) __m256i codes[2 * PTQ1A_KC * PTQ1A_SB * 10];
     const int64_t kpad = e->kpad, nsbt = e->nck / PTQ1A_SB;
     for (int64_t m0 = 0; m0 < m; m0 += PTQ1A_MB) {
         const int64_t m1 = m0 + PTQ1A_MB < m ? m0 + PTQ1A_MB : m;

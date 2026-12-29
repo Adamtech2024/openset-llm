@@ -1,3 +1,4 @@
+#include "ptq1-compat.h"
 // ptq1-panel: row-panel VNNI GEMM straight over base-3 ternary weights (GGML_PTQ1_FAST=3).
 //
 // Layout ("made CPU-friendly" at load): weights are grouped in panels of 16 rows. A panel is
@@ -13,7 +14,7 @@
 static ptq1p_entry * ptq1p_list = NULL;
 
 
-static inline __attribute__((always_inline)) void ptq1p_panel(
+PTQ_INLINE void ptq1p_panel(
         const ptq1p_entry * e, const uint8_t * panel, const uint8_t * acts, size_t cb, const int NT,
         float * dst, int64_t ld, int64_t row0, int64_t t0) {
     const int64_t kpad = e->kpad;
