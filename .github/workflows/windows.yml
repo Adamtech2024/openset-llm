@@ -14,9 +14,14 @@ jobs:
       - name: Apply our patches
         shell: bash
         run: sh ours/patches/apply.sh llama
+      - name: Set up MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with: { arch: x64 }
+      - name: Install Ninja
+        run: pip install ninja
       - name: Configure (MSVC, portable CPU kernels)
-        run: cmake -S llama -B build -G "Visual Studio 17 2022" -A x64 -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
+        run: cmake -S llama -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DBUILD_SHARED_LIBS=ON -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF
       - name: Build
-        run: cmake --build build --config Release -j 4
+        run: cmake --build build -j 4
       - uses: actions/upload-artifact@v4
-        with: { name: openset-llm-windows-x64, path: build/bin/Release }
+        with: { name: openset-llm-windows-x64, path: build/bin }
